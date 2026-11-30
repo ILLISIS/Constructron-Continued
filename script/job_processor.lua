@@ -58,9 +58,10 @@ end
 ---@param job_class job
 job_proc.process_queue = function(surface_index, job_type, job_class)
     local job_start_delay = storage.job_start_delay
+    local known_entities = {}
     for _, chunk in pairs(storage[job_type .. '_queue'][surface_index]) do
         if ((game.tick - chunk.last_update_tick) > job_start_delay) then
-            if job.find_chunk_entities(chunk, job_type) then
+            if job.find_chunk_entities(chunk, job_type, known_entities) then
                 -- find a worker to perform the prospective job
                 local worker = job.get_worker(surface_index)
                 if not (worker and worker.valid) then break end
@@ -76,7 +77,7 @@ job_proc.process_queue = function(surface_index, job_type, job_class)
                 storage.jobs[storage.job_index]:claim_chunk(chunk)
                 -- claim other chunks in proximity the claimed chunk
                 if not storage.horde_mode[surface_index] then
-                    storage.jobs[storage.job_index]:claim_chunks_in_proximity()
+                    storage.jobs[storage.job_index]:claim_chunks_in_proximity(known_entities)
                 end
                 if job_type == "destroy" then
                     break -- to allow minion assignment
