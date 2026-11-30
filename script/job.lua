@@ -185,7 +185,7 @@ function job:check_roboport_coverage(entity)
     return false
 end
 
-function job.find_chunk_entities(chunk, job_type)
+function job.find_chunk_entities(chunk, job_type, known_entities)
     -- Expand chunk boundaries slightly if they are minimal
     if (chunk.minimum.x == chunk.maximum.x) and (chunk.minimum.y == chunk.maximum.y) then
         chunk.minimum.x = chunk.minimum.x - 1
@@ -207,11 +207,19 @@ function job.find_chunk_entities(chunk, job_type)
             if not chunk.from_tool and storage.zone_restriction_job_toggle[chunk.surface_index] and job:check_roboport_coverage(entity) then
                 return
             end
-            -- Get required and trash items for the entity
-            local entity_required_items, entity_trash_items = entity_proc[job_type](entity)
-            -- Combine the entity's items with the chunk's item list
-            chunk_required_items = util_func.combine_tables { chunk_required_items, entity_required_items }
-            chunk_trash_items = util_func.combine_tables { chunk_trash_items, entity_trash_items }
+
+            -- track entities added to this job, so buildings are not counted twice when they span chunks
+            local entity_id = entity.unit_number
+            if entity_id == nil or known_entities[entity_id] == nil then
+                -- Get required and trash items for the entity
+                local entity_required_items, entity_trash_items = entity_proc[job_type](entity)
+                -- Combine the entity's items with the chunk's item list
+                chunk_required_items = util_func.combine_tables { chunk_required_items, entity_required_items }
+                chunk_trash_items = util_func.combine_tables { chunk_trash_items, entity_trash_items }
+                if entity_id ~= nil then
+                    known_entities[entity_id] = true
+                end
+            end
         end
     end
     -- setting the combined list on the chunk
@@ -261,11 +269,11 @@ function job:claim_chunk(chunk)
     storage[self.job_type .. "_queue"][self.surface_index][chunk_key] = nil
 end
 
-function job:include_more_chunks(chunk_params, origin_chunk)
+function job:include_more_chunks(chunk_params, origin_chunk, known_entities)
     local job_start_delay = storage.job_start_delay
     for _, chunk in pairs(chunk_params.chunks) do
         if ((game.tick - chunk.last_update_tick) > job_start_delay) then
-            if job.find_chunk_entities(chunk, chunk_params.job_type) then
+            if job.find_chunk_entities(chunk, chunk_params.job_type, known_entities) then
                 local chunk_midpoint = { x = ((chunk.minimum.x + chunk.maximum.x) / 2), y = ((chunk.minimum.y + chunk.maximum.y) / 2) }
                 chunk.midpoint = chunk_midpoint
                 if (util_func.distance_between(origin_chunk.midpoint, chunk_midpoint) < 160) then -- seek to include chunk in job
@@ -277,7 +285,7 @@ function job:include_more_chunks(chunk_params, origin_chunk)
                         chunk_params.required_items = merged_items
                         chunk_params.trash_items = merged_trash
                         storage[chunk_params.job_type .. "_queue"][chunk_params.surface_index][chunk.key] = nil
-                        return self:include_more_chunks(chunk_params, chunk) -- recursive call to include more chunks
+                        return self:include_more_chunks(chunk_params, chunk, known_entities) -- recursive call to include more chunks
                     end
                 end
             else
@@ -288,7 +296,7 @@ function job:include_more_chunks(chunk_params, origin_chunk)
     return chunk_params.used_chunks, chunk_params.required_items
 end
 
-function job:claim_chunks_in_proximity()
+function job:claim_chunks_in_proximity(known_entities)
     -- merge chunks in proximity to each other into one job
     local _, origin_chunk = next(self.chunks)
     local chunk_params = {
@@ -300,7 +308,7 @@ function job:claim_chunks_in_proximity()
         required_items = self.required_items,
         trash_items = self.trash_items
     }
-    local combined_chunks, required_items = self:include_more_chunks(chunk_params, origin_chunk)
+    local combined_chunks, required_items = self:include_more_chunks(chunk_params, origin_chunk, known_entities)
     for _, v in pairs(combined_chunks) do
         if not self.chunks[v.key] then
             self.chunks[v.key] = v
